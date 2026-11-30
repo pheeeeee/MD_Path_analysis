@@ -1,11 +1,12 @@
 """Stage 1 driver (PLAN.md 1.5, 1.9): each run from its trajectory to its graphs in folder A.
 
-    gcpaths graphs settings.yaml [--run RUN_ID ...] [--cores N] [--force] [--dry-run]
+    build_graphs(settings, runs=None, cores=1, force=False, dry_run=False)    stage 1 in one call
+    gcpaths graphs settings.yaml [--run RUN_ID ...] [--cores N] [--force] [--dry-run]    the same from the shell
 
 Ported from dynetan_gc 1.2.0 (preprocess_run.py: process_run, main), in the same order of operations:
 read and repair -> end of the run on all frames -> warm-up -> windows -> dynetan (alignment on the first kept frame,
 contacts, generalized correlation) -> weight check -> tables and checks -> folder A. A run that fails gets a
-provenance with status failed and no tables; a complete run is skipped unless --force.
+provenance with status failed and no tables; a complete run is skipped unless force.
 """
 from __future__ import annotations
 
@@ -14,10 +15,26 @@ import os
 import platform
 import socket
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
+
+import pandas as pd
 
 from .. import __version__
 from . import config, frames, gc, store, trajectory
+
+
+@dataclass
+class GraphsResult:
+    """What build_graphs returns."""
+    folder: Path                                   # folder A
+    index: pd.DataFrame                            # one row per run of folder A; dry run: the planned frames, windows
+    failed: list = field(default_factory=list)     # run ids that failed in this call
+    dry_run: bool = False
+
+    @property
+    def ok(self):
+        return not self.failed
 
 
 def now_iso():
@@ -62,11 +79,13 @@ def input_files(run):
 
 
 def process_run(cfg, run, ident, n_cores, force=False, dry_run=False):
-    """One run; returns 0 on success (or skip), 1 on failure."""
+    """One run; returns its summary: run_id, status (complete, skipped, planned, failed) and, once known, its frames
+    and windows (and the error of a failed run)."""
     folder, rid = Path(cfg["output"]), run["id"]
     if not dry_run and not force and store.is_complete(folder, rid):
-        log(f"{rid}: already complete in {folder}, skipped (--force to recompute)")
-        return 0
+        log(f"{rid}: already complete in {folder}, skipped (force to recompute)")
+        return {"run_id": rid, "status": "skipped"}
+    summary = {"run_id": rid, "condition": run["condition"]}
     rs = config.run_settings(cfg, run)
     clock = time.time()
     base = {"run_id": rid, "condition": run["condition"], "settings_file": cfg["settings_file"], "run_settings": rs,
@@ -92,8 +111,12 @@ def process_run(cfg, run, ident, n_cores, force=False, dry_run=False):
             f"cut {'none' if cut_ps is None else f'{cut_ps / 1000:g} ns'}; {plan['n_windows']} window(s) of "
             f"{plan['window_frames']} frames, {plan['frames_dropped_at_cut']} dropped at the cut, "
             f"{plan['frames_dropped_tail']} at the tail")
+        summary.update({"frames": len(times), "warmup_frames": k0,
+                        "cut_ns": None if cut_ps is None else cut_ps / 1000.0, "windows": plan["n_windows"],
+                        "window_frames": plan["window_frames"], "frames_dropped_at_cut": plan["frames_dropped_at_cut"],
+                        "frames_dropped_tail": plan["frames_dropped_tail"]})
         if dry_run:
-            return 0
+            return {**summary, "status": "planned"}
         e, k = cfg["edges"], cfg["gc"]["k"]
         n_an = plan["frames_analysed"]
         dnap, counts, visited, threshold, timings, ca_xyz = gc.compute(
@@ -124,33 +147,45 @@ def process_run(cfg, run, ident, n_cores, force=False, dry_run=False):
                 "elapsed_s": round(time.time() - clock, 1)}
         store.write_run(folder, rid, nodes, graphs, edges, prov)
         log(f"{rid}: complete ({len(graphs)} graphs, {len(edges)} edges, {prov['elapsed_s']} s)")
-        return 0
+        return {**summary, "status": "complete", "edges": len(edges)}
     except Exception as exc:  # noqa: BLE001
-        log(f"{rid}: FAILED {type(exc).__name__}: {exc}")
+        error = f"{type(exc).__name__}: {exc}"
+        log(f"{rid}: FAILED {error}")
         if not dry_run:
-            store.write_failed(folder, rid, {**base, "status": "failed", "error": f"{type(exc).__name__}: {exc}",
-                                             "events": events, "finished": now_iso(),
-                                             "elapsed_s": round(time.time() - clock, 1)})
-        return 1
+            store.write_failed(folder, rid, {**base, "status": "failed", "error": error, "events": events,
+                                             "finished": now_iso(), "elapsed_s": round(time.time() - clock, 1)})
+        return {**summary, "status": "failed", "error": error}
 
 
-def main(settings, run_ids=None, n_cores=1, force=False, dry_run=False):
-    """Every run of the settings file (or the listed ones) in turn; returns 0 when all succeed."""
-    cfg = config.load(settings)
-    runs = cfg["runs"]
-    if run_ids:
-        known = {r["id"] for r in runs}
-        unknown = [r for r in run_ids if r not in known]
+def build_graphs(settings, runs=None, cores=1, force=False, dry_run=False):
+    """Stage 1 in one call: the GC-weighted graphs of every run (or of `runs`) into folder A.
+
+    settings  the path of a YAML settings file, or a dict with the same keys (configs/graphs_tcr_cd3.yaml is an
+              annotated example); relative paths in a dict are taken from the current folder
+    runs      run ids to compute (default: every run of the settings)
+    cores     cores for the correlation
+    force     recompute runs that are already complete
+    dry_run   read and repair each trajectory and find its end, frames and windows; compute and write nothing else
+
+    Returns a GraphsResult (folder, index, failed). Bad settings, unknown run ids and a folder A made with other
+    settings raise; a run that fails is recorded with status failed, listed in `failed`, and the other runs go on."""
+    cfg = config.resolve(settings)
+    selected = cfg["runs"]
+    if runs is not None:
+        wanted = [runs] if isinstance(runs, str) else list(runs)
+        unknown = [r for r in wanted if r not in {x["id"] for x in selected}]
         if unknown:
-            raise SystemExit(f"run ids not in {settings}: {unknown}")
-        runs = [r for r in runs if r["id"] in set(run_ids)]
+            raise ValueError(f"run ids not in the settings: {unknown}")
+        selected = [r for r in selected if r["id"] in set(wanted)]
     ident = identity()
     folder = Path(cfg["output"])
     if not dry_run:
         store.prepare(folder, store.settings_record(cfg, ident))
-    rc = 0
-    for run in runs:
-        rc |= process_run(cfg, run, ident, n_cores, force=force, dry_run=dry_run)
+    summaries = []
+    for run in selected:
+        summaries.append(process_run(cfg, run, ident, int(cores), force=force, dry_run=dry_run))
         if not dry_run:
             store.rebuild_index(folder)
-    return rc
+    failed = [s["run_id"] for s in summaries if s["status"] == "failed"]
+    index = pd.DataFrame(summaries) if dry_run else pd.read_csv(folder / store.INDEX_FILE)
+    return GraphsResult(folder=folder, index=index, failed=failed, dry_run=dry_run)

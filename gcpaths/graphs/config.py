@@ -1,6 +1,7 @@
-"""Settings of stage 1 (PLAN.md 1.4): read a YAML file, fill the defaults, resolve the paths, check every value.
+"""Settings of stage 1 (PLAN.md 1.4): read a YAML file or a mapping, fill the defaults, resolve the paths, check
+every value.
 
-    load(path)              the settings, ready to use
+    resolve(settings)       the settings, ready to use, from a YAML path (load) or a mapping (from_dict)
     method_settings(cfg)    the part that changes the numbers of a graph (hashed for the guard of folder A)
     run_settings(cfg, run)  warm-up and end of one run: its own values, or the defaults of `frames`
 
@@ -19,6 +20,7 @@ The YAML file (configs/graphs_tcr_cd3.yaml is an annotated example):
 from __future__ import annotations
 
 import copy
+import os
 from pathlib import Path
 
 import yaml
@@ -143,11 +145,38 @@ def check(cfg):
     return cfg
 
 
+def resolve(settings):
+    """Checked settings from the path of a YAML file or from a mapping with the same keys."""
+    if isinstance(settings, dict):
+        return from_dict(settings)
+    if isinstance(settings, (str, os.PathLike)):
+        return load(settings)
+    raise SettingsError("settings must be the path of a YAML file or a mapping")
+
+
 def load(path):
-    """Settings from a YAML file: defaults filled, paths resolved and absolute, every value checked."""
+    """Settings from a YAML file; relative paths are taken from the file's folder."""
     path = Path(path).resolve()
     user = yaml.safe_load(open(path)) or {}
-    _require(isinstance(user, dict), f"{path}: the settings must be a mapping")
+    return from_dict(user, base_dir=path.parent, source=str(path))
+
+
+def from_dict(user, base_dir=None, source="<dict>"):
+    """Settings from a mapping with the keys of the YAML file: defaults filled, paths resolved and absolute, every
+    value checked. Relative paths are taken from base_dir (default: the current folder). The mapping is not changed."""
+    _require(isinstance(user, dict), "the settings must be a mapping")
+    user = copy.deepcopy(user)
+    for key in ("output", "data_root"):                    # a dict may carry pathlib paths
+        if isinstance(user.get(key), os.PathLike):
+            user[key] = os.fspath(user[key])
+    for r in user.get("runs") or []:
+        if isinstance(r, dict):
+            for key in ("topology", "trajectory"):
+                v = r.get(key)
+                if isinstance(v, os.PathLike):
+                    r[key] = os.fspath(v)
+                elif isinstance(v, list):
+                    r[key] = [os.fspath(t) if isinstance(t, os.PathLike) else t for t in v]
     _require(set(user) <= TOP_KEYS, f"unknown keys {sorted(set(user) - TOP_KEYS)}")
     for key in REQUIRED:
         _require(key in user, f"{key} is required")
@@ -156,7 +185,7 @@ def load(path):
             _require(isinstance(user[sec], dict), f"{sec} must be a mapping")
             _require(set(user[sec]) <= keys, f"{sec}: unknown keys {sorted(set(user[sec]) - keys)}")
     cfg = check(_merge(DEFAULTS, user))
-    here = path.parent
+    here = Path(base_dir).resolve() if base_dir is not None else Path.cwd()
     cfg["output"] = str((here / cfg["output"]).resolve())
     root = (here / cfg["data_root"]).resolve() if cfg["data_root"] else here
     cfg["data_root"] = str(root) if cfg["data_root"] else None
@@ -164,7 +193,7 @@ def load(path):
         r["topology"] = str((root / r["topology"]).resolve())
         trajs = r["trajectory"] if isinstance(r["trajectory"], list) else [r["trajectory"]]
         r["trajectory"] = [str((root / t).resolve()) for t in trajs]
-    cfg["settings_file"] = str(path)
+    cfg["settings_file"] = source
     return cfg
 
 

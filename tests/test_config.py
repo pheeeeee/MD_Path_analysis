@@ -1,6 +1,7 @@
 """Settings of stage 1: the example file loads, defaults are filled, paths resolve, bad values are refused."""
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,27 @@ def test_data_root_and_run_override(tmp_path):
     assert cfg["runs"][0]["topology"] == str(tmp_path / "data" / "a.pdb")
     assert cfg["frames"]["end"] == {"time_ns": 50.0, "margin_ns": 0.0}
     assert config.run_settings(cfg, cfg["runs"][0]) == {"warmup_ns": 0.0, "end": None}
+
+
+def test_dict_gives_the_same_settings_as_yaml():
+    from_yaml = config.load(EXAMPLE)
+    from_dict = config.from_dict(yaml.safe_load(open(EXAMPLE)), base_dir=EXAMPLE.parent)
+    assert from_dict.pop("settings_file") == "<dict>" and from_yaml.pop("settings_file") == str(EXAMPLE)
+    assert from_dict == from_yaml
+
+
+def test_dict_is_not_changed_and_paths_may_be_pathlib(tmp_path, monkeypatch):
+    d = minimal(output=tmp_path / "out")
+    d["runs"][0]["trajectory"] = [tmp_path / "a.xtc"]
+    snapshot = copy.deepcopy(d)
+    monkeypatch.chdir(tmp_path)
+    cfg = config.resolve(d)
+    assert d == snapshot                                                   # the caller's dict is unchanged
+    assert cfg["output"] == str(tmp_path / "out")
+    assert cfg["runs"][0]["topology"] == str(tmp_path / "a.pdb")          # relative: from the current folder
+    assert cfg["runs"][0]["trajectory"] == [str(tmp_path / "a.xtc")]
+    with pytest.raises(config.SettingsError, match="path of a YAML file or a mapping"):
+        config.resolve(42)
 
 
 def test_method_settings_leave_out_runs_and_paths(tmp_path):

@@ -1,7 +1,7 @@
 # PLAN — gcpaths
 
-Development plan of the repository, one section per stage of the pipeline in `README.md`. Version 1.1 (2026-11-30):
-section 1, stage 1 `graphs`, confirmed by the user and implemented (revision log). Points marked **[confirm]** are
+Development plan of the repository, one section per stage of the pipeline in `README.md`. Version 1.2 (2026-11-30):
+section 1, stage 1 `graphs`, confirmed by the user and implemented, with the entry function of 1.9 (revision log). Points marked **[confirm]** are
 proposals with a default; no code is written before the user confirms.
 
 ## 1. Stage 1 `graphs`: MD trajectory → GC-weighted graphs
@@ -136,10 +136,21 @@ folderA/
 - `environment.yml` creates the environment; `pip install -e .` installs the package and the command `gcpaths`.
 - Development runs in a new conda environment on project storage, not in the project's `md` environment.
 
-### 1.9 Command
+### 1.9 Function and command (v1.2)
 
-`gcpaths graphs settings.yaml [--run RUN_ID] [--cores N] [--force] [--dry-run]`: every run in turn, or one run (one
-SLURM array task per run). `--dry-run` prints each run's kept frames and windows without computing.
+Stage 1 is one function, `gcpaths.build_graphs(settings, runs=None, cores=1, force=False, dry_run=False)`:
+
+- `settings` is the path of a YAML settings file, or a dict with the same keys (one schema, one set of checks;
+  relative paths in a dict are taken from the current folder; the dict is not changed).
+- It returns a result with `folder` (folder A), `index` (one row per run of folder A; with `dry_run`, the planned
+  frames and windows) and `failed` (the runs that failed in this call).
+- Bad settings, unknown run ids and a folder A of other settings raise an exception. A run that fails is recorded with
+  status failed in its provenance and listed in `failed`; the other runs go on.
+- The modules behind it stay separate (section 1.3); the function only drives them.
+
+The command `gcpaths graphs settings.yaml [--run RUN_ID] [--cores N] [--force] [--dry-run]` calls this function and
+turns the result into an exit code. Many runs are best run as one SLURM array task per run (`--run`). `--dry-run`
+prints each run's kept frames and windows without computing.
 
 ### 1.10 Git **[confirm C9]**
 
@@ -192,3 +203,12 @@ dynetan; the licence (to be chosen before publishing; dynetan is GPL-3.0-or-late
     their weights, mutual information and contact counts).
   - Two later fixes outside the computation: `output` and `data_root` must be paths; the index skips runs being
     written. All 26 tests pass again (regression on ramp `run04`).
+- v1.2 (2026-11-30): user asked whether stage 1 can be one function and whether that is advisable; proposal (one
+  entry function in front of the unchanged modules, settings as a path or a dict of the same keys) confirmed
+  ("진행해"). Section 1.9 rewritten; the command calls the function.
+  - Code: `gcpaths.build_graphs` (`graphs/run.py`, re-exported by the package) returns a `GraphsResult`;
+    `config.resolve` takes a path or a dict (`config.from_dict`; pathlib paths accepted); the command's exit code is 0
+    when every run succeeds, 1 when one fails, 2 when the settings cannot be used.
+  - Tests (2026-11-30): 32 fast tests pass (new: dict = YAML settings, the dict is not changed, what raises and what is
+    a failed run, the command's exit codes); the regression test, now through `gcpaths.build_graphs`, passes on
+    ramp `run04` (34 passed). The 200 pN equality of v1.1 was not rerun: the computation did not change.

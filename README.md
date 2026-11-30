@@ -111,7 +111,19 @@ pip install --no-deps -e .
 
 ## Use
 
-Stage 1 takes one YAML settings file; `configs/graphs_tcr_cd3.yaml` is an annotated example.
+Stage 1 is one function. It takes a YAML settings file, or a dict with the same keys;
+`configs/graphs_tcr_cd3.yaml` is an annotated example.
+
+```python
+import gcpaths
+
+result = gcpaths.build_graphs("settings.yaml", cores=8)
+result.folder      # folder A
+result.index       # one row per run: status, windows, edges, ...
+result.failed      # runs that failed in this call
+```
+
+The same from the shell:
 
 ```
 gcpaths graphs settings.yaml --dry-run            # frames and windows of every run, nothing computed

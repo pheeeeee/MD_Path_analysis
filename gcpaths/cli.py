@@ -1,6 +1,8 @@
-"""Command line of gcpaths: one subcommand per stage of the pipeline (README.md).
+"""Command line of gcpaths: one subcommand per stage of the pipeline (README.md); each calls the stage's function.
 
-    gcpaths graphs settings.yaml [--run RUN_ID ...] [--cores N] [--force] [--dry-run]
+    gcpaths graphs settings.yaml [--run RUN_ID ...] [--cores N] [--force] [--dry-run]     (gcpaths.build_graphs)
+
+Exit code: 0 when every run succeeds, 1 when a run fails, 2 when the settings cannot be used.
 """
 from __future__ import annotations
 
@@ -27,8 +29,17 @@ def main(argv=None):
                         "write nothing else")
     a = ap.parse_args(argv)
     if a.stage == "graphs":
-        from .graphs.run import main as graphs_main
-        return graphs_main(a.settings, a.run, a.cores, a.force, a.dry_run)
+        from .graphs.config import SettingsError
+        from .graphs.run import build_graphs
+        from .graphs.store import GuardError
+        try:
+            result = build_graphs(a.settings, runs=a.run, cores=a.cores, force=a.force, dry_run=a.dry_run)
+        except (SettingsError, GuardError, ValueError, OSError) as exc:
+            print(f"gcpaths graphs: {exc}", file=sys.stderr)
+            return 2
+        if result.failed:
+            print(f"gcpaths graphs: failed runs: {result.failed}", file=sys.stderr)
+        return 0 if result.ok else 1
     return 2
 
 

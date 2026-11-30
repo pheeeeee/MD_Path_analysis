@@ -1,6 +1,6 @@
 """Regression of stage 1 against the graphs stored by the TCR-CD3 project (PLAN.md 1.7).
 
-gcpaths computes two runs with configs/graphs_tcr_cd3.yaml, and the result must equal, value for value, the graphs
+gcpaths.build_graphs computes two runs with configs/graphs_tcr_cd3.yaml, and the result must equal, value for value, the graphs
 that the project's pipeline dynetan_gc 1.2.0 stored for plan pre4: the same nodes, the same windows, the same edge
 set, the same weights, mutual information and contact counts. The test needs those data and is skipped unless the
 first two variables are set:
@@ -25,7 +25,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from gcpaths.graphs import run as graphs_run
+import gcpaths
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "configs" / "graphs_tcr_cd3.yaml"
 DATA = os.environ.get("GCPATHS_TCR_CD3_DATA")
@@ -48,8 +48,8 @@ def computed(tmp_path_factory):
     assert sorted(r["id"] for r in s["runs"]) == sorted(RUNS), "a test run is not in the example settings"
     settings = tmp / "settings.yaml"
     settings.write_text(yaml.safe_dump(s, sort_keys=False))
-    rc = graphs_run.main(settings, n_cores=CORES)
-    return tmp / "folderA", {r["id"]: Path(r["topology"]).parent for r in s["runs"]}, rc
+    result = gcpaths.build_graphs(settings, cores=CORES)
+    return result, {r["id"]: Path(r["topology"]).parent for r in s["runs"]}
 
 
 def stored(run_rel):
@@ -60,16 +60,16 @@ def stored(run_rel):
 
 
 def test_every_run_completes(computed):
-    folder, _, rc = computed
-    assert rc == 0
-    idx = pd.read_csv(folder / "index.csv")
-    assert sorted(idx.run_id) == sorted(RUNS) and (idx.status == "complete").all()
+    result, _ = computed
+    assert result.ok and result.failed == []
+    assert sorted(result.index.run_id) == sorted(RUNS) and (result.index.status == "complete").all()
+    assert result.index.equals(pd.read_csv(result.folder / "index.csv"))
 
 
 @pytest.mark.parametrize("run_id", RUNS)
 def test_graphs_equal_the_stored_ones(computed, run_id):
-    folder, rel, _ = computed
-    out = folder / "runs" / run_id
+    result, rel = computed
+    out = result.folder / "runs" / run_id
     nodes, graphs, edges = (pd.read_parquet(out / f) for f in ("nodes.parquet", "graphs.parquet", "edges.parquet"))
     o_nodes, o_graphs, o_edges = stored(rel[run_id])
     pd.testing.assert_frame_equal(nodes, o_nodes, check_exact=True)
