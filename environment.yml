@@ -1,0 +1,60 @@
+# Environment of gcpaths: Python 3.9 and the package versions that made the TCR-CD3 graphs (PLAN.md 1.8).
+#
+#   conda env create -f environment.yml -p <prefix>
+#   conda activate <prefix>
+#   pip install --no-deps "dynetan @ git+https://github.com/melomcr/dynetan.git@a99905a46b522486221b9e312a8681069fb8a3da"
+#   pip install --no-deps -e .
+#
+# dynetan 2.2.1 is not on PyPI; the commit above is the head of its public archive. It is installed without its
+# declared dependencies because one of them (nglview, for its notebook views) pulls in Jupyter, which gcpaths does not
+# use; the packages dynetan imports are pinned below. The pins are the complete package set of the environment
+# in which the regression test passed.
+name: gcpaths
+channels:
+  - conda-forge
+dependencies:
+  - python=3.9
+  - pip
+  - pip:
+      - colorama==0.4.6
+      - contourpy==1.3.0
+      - cycler==0.12.1
+      - exceptiongroup==1.3.0
+      - fasteners==0.19
+      - fonttools==4.59.1
+      - GridDataFormats==1.0.2
+      - h5py==3.14.0
+      - importlib_resources==6.5.2
+      - iniconfig==2.1.0
+      - joblib==1.5.1
+      - kiwisolver==1.4.7
+      - llvmlite==0.43.0
+      - matplotlib==3.9.4
+      - mda-xdrlib==0.2.0
+      - MDAnalysis==2.7.0
+      - mmtf-python==1.1.3
+      - mrcfile==1.5.4
+      - msgpack==1.1.1
+      - networkx==3.2.1
+      - numba==0.60.0
+      - numpy==1.26.4
+      - packaging==25.0
+      - pandas==2.3.1
+      - pillow==11.3.0
+      - pluggy==1.6.0
+      - pyarrow==21.0.0
+      - Pygments==2.19.1
+      - pyparsing==3.2.3
+      - pytest==8.4.2
+      - python-dateutil==2.9.0.post0
+      - python-louvain==0.16
+      - pytz==2025.2
+      - PyYAML==6.0.3
+      - scipy==1.13.1
+      - six==1.17.0
+      - threadpoolctl==3.6.0
+      - tomli==2.2.1
+      - tqdm==4.67.1
+      - typing_extensions==4.15.0
+      - tzdata==2025.2
+      - zipp==3.21.0

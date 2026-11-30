@@ -1,0 +1,54 @@
+# gcpaths stage 1 (graphs): the settings of the TCR-CD3 project (PDB 6JXR ectodomains: TCR alpha-beta with the
+# CD3 delta-epsilon and gamma-epsilon dimers), plan "pre4": four equal windows per run, from 45 ns (constant-force and
+# unforced runs; ramp runs from 0) to 2 ns before the TCR dissociates from CD3. With these settings gcpaths
+# reproduces the project's stored graphs (tests/test_regression_graphs.py).
+#
+#   gcpaths graphs configs/graphs_tcr_cd3.yaml --dry-run          # frames and windows of every run
+#   gcpaths graphs configs/graphs_tcr_cd3.yaml --cores 16         # every run
+#   gcpaths graphs configs/graphs_tcr_cd3.yaml --run <run id>     # one run (e.g. one SLURM array task)
+
+output: /path/to/folderA                        # folder A: where the graphs are written
+data_root: /path/to/TCR-CD3-undersampled/trajectories/tcr_cd3_de_ge   # relative run paths start here
+
+system:
+  selection: all                                # the trajectories hold the protein only
+  exclude_resnames: [ACE, NME]                  # terminal caps; hydrogens are always left out
+  chains:                                       # segid -> node label ("d:22"), name, unit
+    A: {label: d, name: "CD3 delta", unit: CD3de}
+    B: {label: e, name: "CD3 epsilon (delta-epsilon dimer)", unit: CD3de}
+    C: {label: f, name: "CD3 epsilon (gamma-epsilon dimer)", unit: CD3ge}
+    D: {label: g, name: "CD3 gamma", unit: CD3ge}
+    E: {label: m, name: "TCR alpha", unit: TCR}
+    F: {label: n, name: "TCR beta", unit: TCR}
+  groups:
+    TCR: [E, F]
+    CD3: [A, B, C, D]
+
+frames:
+  warmup_ns: 45                                 # frames with t < 45 ns are left out (ramp runs override it below)
+  end: {dissociation: [TCR, CD3], cutoff_A: 6.0, margin_ns: 2.0}   # stop 2 ns before no TCR atom is within 6 A of CD3
+
+windows: 4                                      # four equal consecutive windows per run, one graph each
+
+edges:
+  cutoff_A: 4.5                                 # closest heavy atoms of two residues within 4.5 A ...
+  persistence: 0.75                             # ... in more than 75 % of the window's frames
+  exclude_sequence_neighbours: true
+
+gc:
+  k: 7                                          # neighbours of the mutual-information estimator
+
+runs:
+  - {id: tcr_cd3_de_ge.cmd.original, condition: unforced, topology: cmd/original/structure.pdb, trajectory: cmd/original/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.cmd.r01, condition: unforced, topology: cmd/r01/structure.pdb, trajectory: cmd/r01/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.cmd.r02, condition: unforced, topology: cmd/r02/structure.pdb, trajectory: cmd/r02/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.cmd.r03, condition: unforced, topology: cmd/r03/structure.pdb, trajectory: cmd/r03/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.smd_clamp.100pN.run01, condition: 100pN, topology: smd_clamp/100pN/run01/structure.pdb, trajectory: smd_clamp/100pN/run01/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.smd_clamp.150pN.run01, condition: 150pN, topology: smd_clamp/150pN/run01/structure.pdb, trajectory: smd_clamp/150pN/run01/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.smd_clamp.175pN.run01, condition: 175pN, topology: smd_clamp/175pN/run01/structure.pdb, trajectory: smd_clamp/175pN/run01/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.smd_clamp.200pN.run01, condition: 200pN, topology: smd_clamp/200pN/run01/structure.pdb, trajectory: smd_clamp/200pN/run01/trajectory.xtc}
+  - {id: tcr_cd3_de_ge.smd_ramp.k70pNnm_v1nmns.run01, condition: k70pNnm_v1nmns, topology: smd_ramp/k70pNnm_v1nmns/run01/structure.pdb, trajectory: smd_ramp/k70pNnm_v1nmns/run01/trajectory.xtc, warmup_ns: 0}
+  - {id: tcr_cd3_de_ge.smd_ramp.k70pNnm_v1nmns.run02, condition: k70pNnm_v1nmns, topology: smd_ramp/k70pNnm_v1nmns/run02/structure.pdb, trajectory: smd_ramp/k70pNnm_v1nmns/run02/trajectory.xtc, warmup_ns: 0}
+  - {id: tcr_cd3_de_ge.smd_ramp.k70pNnm_v1nmns.run03, condition: k70pNnm_v1nmns, topology: smd_ramp/k70pNnm_v1nmns/run03/structure.pdb, trajectory: smd_ramp/k70pNnm_v1nmns/run03/trajectory.xtc, warmup_ns: 0}
+  - {id: tcr_cd3_de_ge.smd_ramp.k70pNnm_v1nmns.run04, condition: k70pNnm_v1nmns, topology: smd_ramp/k70pNnm_v1nmns/run04/structure.pdb, trajectory: smd_ramp/k70pNnm_v1nmns/run04/trajectory.xtc, warmup_ns: 0}
+  - {id: tcr_cd3_de_ge.smd_ramp.k70pNnm_v1nmns.run05, condition: k70pNnm_v1nmns, topology: smd_ramp/k70pNnm_v1nmns/run05/structure.pdb, trajectory: smd_ramp/k70pNnm_v1nmns/run05/trajectory.xtc, warmup_ns: 0}

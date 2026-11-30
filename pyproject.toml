@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gcpaths"
+dynamic = ["version"]
+description = "MD trajectory -> generalized-correlation residue graphs -> optimal paths -> analysis -> report"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "pyarrow",
+    "MDAnalysis",
+    "PyYAML",
+    "numba",
+    "dynetan @ git+https://github.com/melomcr/dynetan.git@a99905a46b522486221b9e312a8681069fb8a3da",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+gcpaths = "gcpaths.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "gcpaths.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["gcpaths*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["regression: slow comparison with the stored TCR-CD3 graphs (needs the data; see tests/test_regression_graphs.py)"]
