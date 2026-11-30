@@ -212,3 +212,11 @@ dynetan; the licence (to be chosen before publishing; dynetan is GPL-3.0-or-late
   - Tests (2026-11-30): 32 fast tests pass (new: dict = YAML settings, the dict is not changed, what raises and what is
     a failed run, the command's exit codes); the regression test, now through `gcpaths.build_graphs`, passes on
     ramp `run04` (34 passed). The 200 pN equality of v1.1 was not rerun: the computation did not change.
+- Demo notebook (2026-11-30, user: "Make ipynb notebook file to demonstrate the work of this repo. First, make a code
+  session with our first step."): `notebooks/demo.ipynb`, section 1 = stage 1 on three runs (unforced `cmd.original`,
+  200 pN `run01`, ramp `run04`): settings, dry run, computation, folder A, Figures 1–3 (frames used, edges and
+  weights per window, contact maps), a weight matrix with the strongest TCR–CD3 contacts, rerun and settings guard,
+  and the comparison with the project's stored graphs. Its results go to `notebooks/demo_output/` (ignored by git).
+  The environment gained ipykernel 6.31.0 and nbconvert 7.17.2 (and their dependencies) with every package of
+  `environment.yml` unchanged; `pyproject.toml` lists them as the optional `notebook` extra. The notebook hides
+  tqdm's "IProgress not found" warning (MDAnalysis imports `tqdm.auto`; no progress bar is used).

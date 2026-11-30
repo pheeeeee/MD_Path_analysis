@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
+notebook = ["ipykernel", "nbconvert", "matplotlib"]
 
 [project.scripts]
 gcpaths = "gcpaths.cli:main"

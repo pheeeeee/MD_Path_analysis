@@ -109,6 +109,8 @@ pip install --no-deps "dynetan @ git+https://github.com/melomcr/dynetan.git@a999
 pip install --no-deps -e .
 ```
 
+The demo notebook also needs a Jupyter kernel: `pip install ipykernel` (and `nbconvert` to run it from the shell).
+
 ## Use
 
 Stage 1 is one function. It takes a YAML settings file, or a dict with the same keys;
@@ -133,6 +135,9 @@ gcpaths graphs settings.yaml --run <run id>       # one run, e.g. one SLURM arra
 
 Folder A then holds `settings.yaml`, `index.csv` and `runs/<run id>/` with `nodes.parquet`, `graphs.parquet`,
 `edges.parquet` and `provenance.json`. A folder takes runs of one set of method settings only.
+
+`notebooks/demo.ipynb` walks through the pipeline on three TCR–CD3 runs (one without force, one at 200 pN, one ramp),
+with figures; its section 1 covers stage 1.
 
 Tests: `pytest` runs the fast tests; `pytest -m regression` compares stage 1 with the stored TCR–CD3 graphs and needs
 their data (see `tests/test_regression_graphs.py`).
