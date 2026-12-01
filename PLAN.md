@@ -1,7 +1,8 @@
 # PLAN — gcpaths
 
-Development plan of the repository, one section per stage of the pipeline in `README.md`. Version 1.2 (2026-11-30):
-section 1, stage 1 `graphs`, confirmed by the user and implemented, with the entry function of 1.9 (revision log). Points marked **[confirm]** are
+Development plan of the repository, one section per stage of the pipeline in `README.md`. Version 1.3 (2026-11-30):
+section 1, stage 1 `graphs`, confirmed by the user and implemented, with the entry function of 1.9; section 2, stage 2
+`paths`, draft for confirmation (revision log). Points marked **[confirm]** are
 proposals with a default; no code is written before the user confirms.
 
 ## 1. Stage 1 `graphs`: MD trajectory → GC-weighted graphs
@@ -175,6 +176,208 @@ dynetan; the licence (to be chosen before publishing; dynetan is GPL-3.0-or-late
 - **C8** Regression: ramp `run04` and 200 pN `run01`, identical to the stored `pre4` graphs.
 - **C9** Git: `git init` here, and `github/*/` in the project's `.gitignore`.
 
+## 2. Stage 2 `paths`: GC-weighted graphs → optimal and near-optimal paths
+
+### 2.1 Goal
+
+Given folder A, a residue set A, a residue set B and a list of tolerances D, find for every window of every run the
+optimal path, and if asked the near-optimal paths, between each residue of A and each residue of B. Store what the
+later analysis needs in a folder the user names (folder B), or every path if asked (`saving_all`). Function and inputs
+as specified by the user (2026-11-30): folder A, A, B, D (default 0), `saving_all`, `saving_dir`.
+
+With the settings of the TCR–CD3 project, the results must equal those of the project's path code (the redo study,
+`studies/2026_11_20_full_gc_weighted_graph_analysis_redo/results/subopt/`) number for number (section 2.9).
+
+### 2.2 Source
+
+Ported from the TCR–CD3 project, method unchanged:
+
+| file | sha256 | what is taken |
+|---|---|---|
+| redo study `scripts/subopt/subopt_core.py` | 00897da3fac8013c… | the exact enumeration of near-optimal paths (depth-first search bounded by the distance to the target, nested D bins, cap with fallback), its router, edge and region counters, the path lists and their check |
+| redo study `scripts/subopt/subopt_paths.py` | f1b983a8a21d42d7… | the driver of one window: graph, Dijkstra, enumeration, checks, tables |
+| redo study `scripts/subopt/region_subopt.py` | e8eec41b083f3b64… | region shares at every D |
+| redo study `scripts/subopt/test_subopt_core.py` | 3de775a2c0364e0a… | brute-force tests of the enumeration (networkx) |
+| router-redundancy study `scripts/redundancy/rr_core.py` | 9848f656b7352bb9… | `d0_shares`: exact shares at D = 0 with every tied optimal path counted |
+| router-redundancy study `scripts/redundancy/test_rr_core.py` | d48d712aff7f095c… | its tests, tied graphs included |
+
+Not taken: the redo study's extra per-pair statistics (redundancy ρ, paths with more than one TCR–CD3 contact,
+distinct and effective contacts), its closeness and betweenness tables over all pairs, and its TCR–CD3 crossing and
+entry tables. Neither the redo study's report nor the router-redundancy study used the first two; the crossing and
+entry shares follow from the edge shares in stage 3.
+
+### 2.3 Layout **[confirm C10]**
+
+```
+gcpaths/paths/
+├── selection.py    A, B and regions: residue specifications → node indices of folder A (2.4)
+├── core.py         Numba kernels: enumeration, counters, path lists, exact D = 0 shares (ported, 2.2)
+├── window.py       one window: graph, Dijkstra, trees, shares, enumeration, checks (2.6, 2.8)
+├── store.py        folder B: settings guard, tables, index, provenance, atomic writing (2.7)
+└── run.py          find_paths: every run of folder A in turn (2.4)
+```
+
+`gcpaths/graphs/store.py` gains a reader of folder A (tables of a run, the weights of a window), used here and by
+stage 3.
+
+### 2.4 Function and inputs **[confirm C11, C12, C13]**
+
+```python
+gcpaths.find_paths(
+    graphs_dir,                 # folder A, written by stage 1
+    A, B,                       # residue specifications (below)
+    D=0,                        # 0, or a list of tolerances, each 0 <= D <= 1, in units of -ln r
+    saving_all=False,           # True: save every path (limit below)
+    saving_dir=None,            # folder B (required)
+    runs=None,                  # run ids of folder A (default: every complete run)
+    cores=1,
+    cap=1_000_000,              # paths per pair at most; see 2.6
+    max_saved_paths=10_000_000, # saving_all: paths per window at most
+    regions=None,               # optional: {name: residue specification}, at most 64 regions
+    force=False,                # recompute runs that are already complete
+)                               # -> PathsResult: folder, index, failed
+```
+
+The command `gcpaths paths settings.yaml [--run RUN_ID ...] [--cores N] [--force]` reads the same keys from a YAML
+file and calls the function; `configs/paths_tcr_cd3.yaml` and `configs/paths_cdr_stalk.yaml` will be the examples.
+
+- **Residues.** Residue numbers repeat across chains (in the TCR–CD3 graphs 216 of 248 do: residue 25 is `d:25`,
+  `g:25` and `n:25`), so a residue is named with its chain. A residue specification is a list whose items are:
+  - `"n:230"`: a node id of folder A (chain label and residue number);
+  - `["F", 230]`: a segid and a residue number;
+  - `["F", 224, 232]`: a segid and an inclusive range of residue numbers;
+  - `["F"]`: a whole chain;
+  - `"TCR"`: a group of folder A's settings (`system.groups`).
+
+  Every residue must exist in folder A, and all runs used must share one node table; otherwise the call stops before
+  any computation.
+- **Pairs.** The pairs are the unordered pairs {s, t} with s in A, t in B and s ≠ t, each counted once (the graph has
+  no direction). A pair is stored with its A residue as source; a pair whose two residues are both in A and in B is
+  stored with the lower node index as source.
+- **D.** D = 0 alone: optimal paths only. A list: D = 0 is always added (the near-optimal paths are measured from the
+  optimal length), and the values are sorted and deduplicated. A path within D has a strength exp(−L) of at least
+  exp(−D) times that of the optimal path: 95, 90 and 82 % for D = 0.05, 0.1 and 0.2.
+- **One pair set per call**, one folder B per pair set (for TCR–CD3: one folder for TCR → CD3, one for CDR → stalk).
+- **Result.** As `build_graphs`: bad inputs, unknown residues or runs and a folder B of other settings raise; a run
+  that fails is recorded with status failed and listed in `failed`; complete runs are skipped.
+
+### 2.5 Definitions (as the project's path code, redo study PLAN2.md 2.1–2.4)
+
+For window m of a run: graph G_m with the edges and weights r of folder A; edge length d = max(−ln clip(r, 1e−12, 1),
+1e−9). A path P is simple (no residue twice); L(P) = Σ d along P; L*(s, t) = min L (Dijkstra); the pair is reachable
+when L* < ∞. For D ≥ 0, S_D(s, t) = {P : L(P) ≤ L*(s, t) + D}, with lengths compared to 1e−9, and N_D = |S_D|; S_0 holds
+every optimal path, ties included.
+
+A pair enters at D when it is reachable and not capped at D (2.6); R_D is the set of entering pairs of the window. Each
+entering pair counts 1, and each of its N_D paths 1/N_D:
+
+- **router share** of residue v: b_D(v) = (1/|R_D|) Σ_{(s,t) ∈ R_D} (1/N_D) Σ_{P ∈ S_D} 1[v is an interior residue of P];
+- **edge share** of edge e: f_D(e), the same with 1[e ∈ P]; Σ_e f_D(e) − Σ_v b_D(v) = 1 in every window with entering
+  pairs;
+- **region share** of region G (if regions are given): g_D(G), the same with 1[P has an interior residue in G], so a path
+  through several residues of G counts once.
+
+The raw counts (paths through v, along e, through G, without the 1/N_D weights) are stored as well.
+
+### 2.6 One window, in order
+
+1. Build the graph of the window from folder A; number its edges.
+2. Dijkstra from every target residue (scipy): distances and the predecessor trees. A tree gives, for each residue, the
+   next residue on its way to the target, so one optimal path of every pair can be rebuilt from it.
+3. D = 0: the exact router and edge shares with every tied optimal path counted, by path counting on the shortest-path
+   graph (`d0_shares`, Brandes 2001), and the number of optimal paths of each pair (1 unless there are ties; the
+   project's GC graphs had none).
+4. D > 0, if asked: the exact enumeration of the project's code, one search per pair with the largest D: a partial path
+   is extended only while its length plus the distance to the target stays within L* + D; each path goes into the bin
+   of the smallest D that holds it. A pair that reaches `cap` paths is searched again with the next smaller D and
+   counts as capped at the larger D. Pairs are processed in a fixed shuffled order (seed 0) in parallel chunks.
+5. Regions, if given: a second search with the same order, D and cap counts the region shares (as the project's
+   `region_subopt.py`; regions are bit masks, hence at most 64). A call with regions takes about twice as long.
+6. `saving_all`: the paths are counted first, then listed for every D whose path total in the window stays within
+   `max_saved_paths` (the sets are nested, so the saved D are the smallest ones); a larger D is not listed, and the
+   summary and the provenance say so. At D = 0 the window has one path per pair unless there are ties.
+7. Checks (2.8), then the tables of the window.
+
+Cost, from the project's runs on 8 cores: a run of four windows with both TCR–CD3 pair sets and D up to 0.2 took 0.5–2
+minutes, and 12.5 minutes for the 150 pN run, whose last window has the shortest edges. With `saving_all`, a path takes
+about 18 bytes on disk (Parquet), so the default limit of 10⁷ paths is about 180 MB per window.
+
+### 2.7 Folder B **[confirm C14]**
+
+```
+folderB/
+├── settings.yaml        A and B as resolved node lists, D, cap, saving_all, max_saved_paths, regions; folder A's path
+│                        and settings hash; gcpaths version; the hash of all of these
+├── index.csv            one row per run: status, windows, pairs, reachable, capped at the largest D, minutes
+└── runs/<run_id>/
+    ├── routers.parquet  window, D, node_index, node_id, share, paths            (residues with paths only)
+    ├── edges.parquet    window, D, source_index, target_index, weight r, share, paths   (edges with paths only)
+    ├── pairs.parquet    window, source_index, target_index, reachable, L_opt, n_edges (of the tree's optimal path),
+    │                    ties (optimal paths), and per D > 0: N_d<D>, capped_d<D>
+    ├── trees.parquet    window, target_index, node_index, next_index (-1: the target itself, or unreachable)
+    ├── summary.csv      window, D: pairs, reachable, entering, capped, paths, median and largest N, paths saved
+    ├── regions.parquet  window, D, region, share, paths                         (only with regions)
+    ├── paths.parquet    window, source_index, target_index, length, excess, d_bin, nodes   (only with saving_all)
+    └── provenance.json  folder A run and its provenance sha256, settings, code identity, timings, checks, status
+```
+
+- Residues are given by `node_index`, the row of folder A's `nodes.parquet`, with `node_id` where it helps reading.
+- **Guard**: folder B takes runs of one set of settings only (the hash of `settings.yaml`), and only from the folder A
+  it names (its settings hash).
+- **Skipping**: a complete run is skipped only if its folder A run is unchanged (the same provenance sha256); a run
+  whose folder A run was recomputed is computed again.
+- Writing per run into a temporary folder renamed into place, and `index.csv` rebuilt from the provenance files, as in
+  folder A.
+- Size, from the project's outputs for one run of four windows with D up to 0.2: about 15,000 router rows and 41,000
+  edge rows for both pair sets together; for TCR → CD3, 620,000 pair rows (18 MB in the project's table, which has more
+  columns) and 1.1 million tree rows (342 targets × 802 residues × 4 windows).
+
+### 2.8 Checks (every window; the run's status is `complete` only if all pass)
+
+1. Reachability: the pairs reachable in the enumeration are those reachable by Dijkstra.
+2. D = 0 against the enumeration (when D > 0 is asked or `saving_all`): the same number of optimal paths for every
+   pair, and the same router and edge shares (1e−12).
+3. Identities at every D with entering pairs: Σ_e f_D(e) − Σ_v b_D(v) = 1 (1e−9); raw counts: paths along edges minus
+   paths through interior residues = number of paths, exactly.
+4. Trees: for every reachable pair, the path rebuilt from the tree has length L* (1e−9) and `n_edges` edges.
+5. Path lists (`saving_all`): right ends, no residue twice, every step an edge, length and D bin right; the counts of
+   paths, of routers and of edges recounted from the lists equal the counters.
+6. Regions: with D = 0, the region counts recounted from the trees equal the region counter.
+
+### 2.9 Tests and acceptance **[confirm C15]**
+
+- **Fast tests** (synthetic, no MD data): the ported brute-force tests (networkx enumeration of every simple path on
+  random graphs, tied graphs and the cap fallback included); residue specifications (every form, unknown residues and
+  overlapping A and B); the guard and the skipping rule of folder B; the `saving_all` limit; trees.
+- **Regression test** (needs the project's data; skipped otherwise): `find_paths` on the folder A of the demo notebook
+  (unforced `cmd.original`, 200 pN `run01`, ramp `run04`; equal to the project's graphs) with D = [0, 0.05, 0.1, 0.2],
+  for both pair sets of the project: TCR → CD3 (groups `TCR` and `CD3`) and CDR → stalk (the 46 CDR residues and the
+  last 12 residues of each CD3 chain, from the redo study's `residue_sets.json`). Pass: router and edge shares equal
+  the redo study's `results/subopt` to 1e−12 and their path counts exactly; entering, capped and path totals per
+  window exactly; with `saving_all` up to D = 0.1, the CDR → stalk paths equal the redo study's stored path lists. With
+  the project's region file (outside the repository), the region shares equal the redo study's `results/region_subopt`.
+- Stage 2 is done when every test passes; then section 2 of the demo notebook.
+
+### 2.10 Not in stage 2
+
+Averaging windows → runs → conditions, top routers, entry and crossing shares, region shares at D = 0 from the trees,
+changes with force (stage 3); a tolerance scaled by the window's mean edge length (an option for later); betweenness
+over all pairs and closeness; hop-only and shuffled graphs (router-redundancy study).
+
+### 2.11 Points to confirm
+
+- **C10** Layout: `gcpaths/paths/` with selection, core, window, store and run; a folder A reader in `graphs/store.py`.
+- **C11** Residue specifications: node ids, [segid, resid], [segid, first, last], [segid], group names; unknown
+  residues stop the call.
+- **C12** Pairs: unordered A × B pairs without s = t, each counted once; one pair set per call and folder B.
+- **C13** D: tolerances in units of −ln r, each between 0 and 1, D = 0 always included; cap of 10⁶ paths per pair with
+  fallback, as in the project; regions optional, at most 64, counted by a second search; `saving_all` with a limit of
+  10⁷ paths per window.
+- **C14** Folder B as in 2.7: routers, edges, pairs, trees and summary always; regions and paths when asked; the guard
+  and skipping rules.
+- **C15** Regression on the three runs of the demo notebook against the redo study's results, both pair sets, D up
+  to 0.2.
+
 ## Revision log
 
 - v1.0 (2026-11-30): section 1, stage 1 `graphs`; draft for confirmation.
@@ -220,3 +423,7 @@ dynetan; the licence (to be chosen before publishing; dynetan is GPL-3.0-or-late
   The environment gained ipykernel 6.31.0 and nbconvert 7.17.2 (and their dependencies) with every package of
   `environment.yml` unchanged; `pyproject.toml` lists them as the optional `notebook` extra. The notebook hides
   tqdm's "IProgress not found" warning (MDAnalysis imports `tqdm.auto`; no progress bar is used).
+- v1.3 (2026-11-30): section 2, stage 2 `paths`, from the user's specification of the function (folder A, A, B, D with
+  default 0, `saving_all`, `saving_dir`) and the additions agreed in chat (residues named with their chain, D always
+  with 0 and a cap per pair, a size limit for `saving_all`, every run and window of folder A, pair counts per window,
+  optional regions, unordered pairs, a result object); draft for confirmation (C10–C15).
